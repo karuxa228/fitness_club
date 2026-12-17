@@ -2,8 +2,10 @@
 SQLAlchemy==2.0.25
 psycopg2-binary==2.9.9
 passlib[bcrypt]==1.7.4
+bcrypt==4.3.0
 python-dotenv==1.0.0
 pandas==2.2.0
 reportlab==4.0.9
 Faker==22.6.0
-paramiko==3.4.0
+alembic==1.13.0
+pyarrow<26
