@@ -288,6 +288,19 @@ def admin_page():
                 st.success(f"Пользователь {int(user_id)} разблокирован")
                 st.rerun()
 
+    st.subheader("Резервное копирование")
+    if st.button("Создать резервную копию сейчас"):
+        try:
+            result = subprocess.run(
+                ["python", "scripts/backup.py"],
+                capture_output=True, text=True, timeout=120
+            )
+            if result.returncode == 0:
+                st.success("Резервная копия создана. См. backups/backup.log")
+            else:
+                st.error(f"Ошибка: {result.stderr}")
+        except Exception as e:
+            st.error(f"Ошибка запуска: {e}")
 
 def change_password_page():
     st.title("Смена пароля")
