@@ -49,27 +49,38 @@ def login_page():
                "trainer / Trainer@2024!, client / Client@2024!")
 
 
+from models import Client, Visit
+from sqlalchemy import func
+
+
+from models import Client, Visit, ClientCard
+from sqlalchemy import func
+from datetime import date
+
+
 def clients_page():
     st.title("Клиенты клуба")
-
     db = get_session()
     try:
-        query = text("""
-            SELECT c.id, c.last_name, c.first_name, c.middle_name,
-                   c.birth_date, c.phone, c.email, c.reg_date,
-                   COUNT(v.id) as visits_count
-            FROM client c
-            LEFT JOIN visit v ON c.id = v.client_id
-            GROUP BY c.id
-            ORDER BY c.last_name
-        """)
-        result = db.execute(query)
-        rows = result.fetchall()
-        df = pd.DataFrame(rows, columns=['ID', 'Фамилия', 'Имя', 'Отчество',
-                                          'Дата рождения', 'Телефон', 'Email',
-                                          'Дата регистрации', 'Посещений'])
+        # --- Просмотр ---
+        rows = db.query(
+            Client,
+            func.count(Visit.id).label('visits_count')
+        ).outerjoin(Visit, Client.id == Visit.client_id).group_by(Client.id).order_by(Client.last_name).all()
 
-        # Поиск и фильтрация 
+        data = [{
+            'ID': c.id,
+            'Фамилия': c.last_name,
+            'Имя': c.first_name,
+            'Отчество': c.middle_name,
+            'Дата рождения': c.birth_date,
+            'Телефон': c.phone,
+            'Email': c.email,
+            'Дата регистрации': c.reg_date,
+            'Посещений': visits_count
+        } for c, visits_count in rows]
+        df = pd.DataFrame(data)
+
         search = st.text_input("Поиск по ФИО или телефону", "")
         if search:
             mask = df['Фамилия'].str.contains(search, case=False, na=False) | \
@@ -83,28 +94,125 @@ def clients_page():
         start = (page - 1) * per_page
         st.dataframe(df.iloc[start:start + per_page], use_container_width=True)
         st.caption(f"Всего: {len(df)} записей | Страница {page} из {total_pages}")
+
+        st.markdown("---")
+
+        # --- Создание ---
+        st.subheader("Добавить клиента")
+        with st.form("add_client_form"):
+            col1, col2, col3 = st.columns(3)
+            with col1:
+                last_name = st.text_input("Фамилия *")
+            with col2:
+                first_name = st.text_input("Имя *")
+            with col3:
+                middle_name = st.text_input("Отчество")
+            col1, col2 = st.columns(2)
+            with col1:
+                birth_date = st.date_input("Дата рождения *", value=date(1990, 1, 1))
+            with col2:
+                phone = st.text_input("Телефон * (например +7 900 123-45-67)")
+            email = st.text_input("Email")
+            submit_add = st.form_submit_button("Добавить")
+
+            if submit_add:
+                if not last_name or not first_name or not phone:
+                    st.error("Заполните обязательные поля: фамилия, имя, телефон")
+                else:
+                    try:
+                        new_client = Client(
+                            last_name=last_name,
+                            first_name=first_name,
+                            middle_name=middle_name or None,
+                            birth_date=birth_date,
+                            phone=phone,
+                            email=email or None,
+                            reg_date=date.today()
+                        )
+                        db.add(new_client)
+                        db.commit()
+                        st.success(f"Клиент {last_name} {first_name} добавлен")
+                        st.rerun()
+                    except Exception as e:
+                        db.rollback()
+                        st.error(f"Ошибка добавления: {e}")
+
+        st.markdown("---")
+
+        # --- Редактирование ---
+        st.subheader("Редактировать клиента")
+        client_ids = [c.id for c in db.query(Client).order_by(Client.id).all()]
+        if client_ids:
+            edit_id = st.selectbox("Выберите ID клиента", client_ids, key="edit_client")
+            client = db.query(Client).filter(Client.id == edit_id).first()
+            if client:
+                with st.form("edit_client_form"):
+                    e_last_name = st.text_input("Фамилия", value=client.last_name)
+                    e_first_name = st.text_input("Имя", value=client.first_name)
+                    e_middle_name = st.text_input("Отчество", value=client.middle_name or "")
+                    e_phone = st.text_input("Телефон", value=client.phone)
+                    e_email = st.text_input("Email", value=client.email or "")
+                    submit_edit = st.form_submit_button("Сохранить изменения")
+                    if submit_edit:
+                        try:
+                            client.last_name = e_last_name
+                            client.first_name = e_first_name
+                            client.middle_name = e_middle_name or None
+                            client.phone = e_phone
+                            client.email = e_email or None
+                            db.commit()
+                            st.success("Данные клиента обновлены")
+                            st.rerun()
+                        except Exception as e:
+                            db.rollback()
+                            st.error(f"Ошибка обновления: {e}")
+
+        st.markdown("---")
+
+        # --- Удаление ---
+        st.subheader("Удалить клиента")
+        if client_ids:
+            delete_id = st.selectbox("Выберите ID клиента для удаления", client_ids, key="delete_client")
+            if st.button("Удалить клиента"):
+                try:
+                    client = db.query(Client).filter(Client.id == delete_id).first()
+                    if client:
+                        db.delete(client)
+                        db.commit()
+                        st.success(f"Клиент ID={delete_id} удалён")
+                        st.rerun()
+                except Exception as e:
+                    db.rollback()
+                    st.error(f"Ошибка удаления: {e}")
     finally:
         db.close()
+
+from models import Subscription, Client, SubscriptionType, Payment
+from datetime import date, timedelta, datetime
 
 
 def subscriptions_page():
     st.title("Абонементы")
-
     db = get_session()
     try:
-        query = text("""
-            SELECT s.id, c.last_name, c.first_name, st.name as type_name,
-                   s.start_date, s.end_date, s.status, p.amount
-            FROM subscription s
-            JOIN client c ON s.client_id = c.id
-            JOIN subscription_type st ON s.type_id = st.id
-            JOIN payment p ON s.payment_id = p.id
-            ORDER BY s.end_date DESC
-        """)
-        result = db.execute(query)
-        rows = result.fetchall()
-        df = pd.DataFrame(rows, columns=['ID', 'Клиент', 'Имя', 'Тип',
-                                          'Начало', 'Окончание', 'Статус', 'Сумма'])
+        # --- Просмотр ---
+        rows = db.query(
+            Subscription, Client, SubscriptionType, Payment
+        ).join(Client, Subscription.client_id == Client.id) \
+         .join(SubscriptionType, Subscription.type_id == SubscriptionType.id) \
+         .join(Payment, Subscription.payment_id == Payment.id) \
+         .order_by(Subscription.end_date.desc()).all()
+
+        data = [{
+            'ID': s.id,
+            'Клиент': f"{c.last_name} {c.first_name}",
+            'Тип': stype.name,
+            'Начало': s.start_date,
+            'Окончание': s.end_date,
+            'Статус': s.status,
+            'Сумма': p.amount
+        } for s, c, stype, p in rows]
+        df = pd.DataFrame(data)
 
         status_filter = st.selectbox("Фильтр по статусу",
                                       ['Все', 'Активен', 'Истек', 'Заморожен'])
@@ -113,33 +221,134 @@ def subscriptions_page():
 
         st.dataframe(df, use_container_width=True)
         st.caption(f"Всего: {len(df)} записей")
+
+        st.markdown("---")
+
+        # --- Продажа абонемента (транзакция: payment + subscription) ---
+        st.subheader("Продать абонемент (транзакция: оплата + абонемент)")
+        clients = db.query(Client).order_by(Client.last_name).all()
+        types = db.query(SubscriptionType).order_by(SubscriptionType.id).all()
+
+        client_options = {f"{c.last_name} {c.first_name} (ID={c.id})": c.id for c in clients}
+        type_options = {f"{t.name} — {t.price} руб. ({t.duration_days} дн.)": t.id for t in types}
+
+        with st.form("sell_subscription_form"):
+            client_label = st.selectbox("Клиент", list(client_options.keys()))
+            type_label = st.selectbox("Тип абонемента", list(type_options.keys()))
+            payment_method = st.selectbox("Способ оплаты", ['Наличные', 'Карта', 'Перевод'])
+            submit_sell = st.form_submit_button("Продать")
+
+            if submit_sell:
+                client_id = client_options[client_label]
+                type_id = type_options[type_label]
+                stype = db.query(SubscriptionType).filter(SubscriptionType.id == type_id).first()
+
+                try:
+                    # Транзакция: сначала платёж, потом абонемент
+                    new_payment = Payment(
+                        client_id=client_id,
+                        amount=stype.price,
+                        payment_date=datetime.now(),
+                        payment_method=payment_method
+                    )
+                    db.add(new_payment)
+                    db.flush()  # получить id платежа без коммита
+
+                    start = date.today()
+                    end = start + timedelta(days=stype.duration_days)
+
+                    new_sub = Subscription(
+                        client_id=client_id,
+                        type_id=type_id,
+                        payment_id=new_payment.id,
+                        start_date=start,
+                        end_date=end,
+                        status='Активен'
+                    )
+                    db.add(new_sub)
+                    db.commit()  # коммит всей транзакции
+                    st.success(f"Абонемент продан. Оплата {stype.price} руб., срок до {end}")
+                    st.rerun()
+                except Exception as e:
+                    db.rollback()
+                    st.error(f"Ошибка транзакции: {e}")
     finally:
         db.close()
 
 
+from models import ScheduledClass, Direction, Trainer, Hall, ClassEnrollment
+
+
 def classes_page():
     st.title("Расписание занятий")
-
     db = get_session()
     try:
-        query = text("""
-            SELECT sc.id, d.name as direction, t.last_name as trainer,
-                   h.name as hall, sc.start_time, sc.end_time, sc.max_seats,
-                   COUNT(ce.id) as enrolled
-            FROM scheduled_class sc
-            JOIN direction d ON sc.direction_id = d.id
-            JOIN trainer t ON sc.trainer_id = t.id
-            JOIN hall h ON sc.hall_id = h.id
-            LEFT JOIN class_enrollment ce ON sc.id = ce.class_id
-            GROUP BY sc.id, d.name, t.last_name, h.name
-            ORDER BY sc.start_time DESC
-        """)
-        result = db.execute(query)
-        rows = result.fetchall()
-        df = pd.DataFrame(rows, columns=['ID', 'Направление', 'Тренер', 'Зал',
-                                          'Начало', 'Окончание', 'Мест', 'Записано'])
+        # --- Просмотр ---
+        rows = db.query(
+            ScheduledClass, Direction, Trainer, Hall,
+            func.count(ClassEnrollment.id).label('enrolled')
+        ).join(Direction, ScheduledClass.direction_id == Direction.id) \
+         .join(Trainer, ScheduledClass.trainer_id == Trainer.id) \
+         .join(Hall, ScheduledClass.hall_id == Hall.id) \
+         .outerjoin(ClassEnrollment, ScheduledClass.id == ClassEnrollment.class_id) \
+         .group_by(ScheduledClass.id, Direction.id, Trainer.id, Hall.id) \
+         .order_by(ScheduledClass.start_time.desc()).all()
+
+        data = [{
+            'ID': sc.id,
+            'Направление': d.name,
+            'Тренер': t.last_name,
+            'Зал': h.name,
+            'Начало': sc.start_time,
+            'Окончание': sc.end_time,
+            'Мест': sc.max_seats,
+            'Записано': enrolled
+        } for sc, d, t, h, enrolled in rows]
+        df = pd.DataFrame(data)
         st.dataframe(df, use_container_width=True)
         st.caption(f"Всего занятий: {len(df)}")
+
+        st.markdown("---")
+
+        # --- Запись на занятие (транзакция с проверкой мест) ---
+        st.subheader("Записать клиента на занятие")
+        classes = db.query(ScheduledClass).order_by(ScheduledClass.start_time.desc()).limit(50).all()
+        clients = db.query(Client).order_by(Client.last_name).all()
+
+        class_options = {f"ID={sc.id} | {sc.start_time:%d.%m.%Y %H:%M} | мест: {sc.max_seats}": sc.id for sc in classes}
+        client_options = {f"{c.last_name} {c.first_name} (ID={c.id})": c.id for c in clients}
+
+        with st.form("enroll_form"):
+            class_label = st.selectbox("Занятие", list(class_options.keys()))
+            client_label = st.selectbox("Клиент", list(client_options.keys()))
+            submit_enroll = st.form_submit_button("Записать")
+
+            if submit_enroll:
+                class_id = class_options[class_label]
+                client_id = client_options[client_label]
+                try:
+                    sc = db.query(ScheduledClass).filter(ScheduledClass.id == class_id).with_for_update().first()
+                    enrolled_count = db.query(func.count(ClassEnrollment.id)).filter(
+                        ClassEnrollment.class_id == class_id,
+                        ClassEnrollment.status.in_(['Записан', 'Посетил'])
+                    ).scalar()
+
+                    if enrolled_count >= sc.max_seats:
+                        st.error(f"Нет свободных мест: {enrolled_count}/{sc.max_seats}")
+                    else:
+                        new_enrollment = ClassEnrollment(
+                            class_id=class_id,
+                            client_id=client_id,
+                            enrollment_date=datetime.now(),
+                            status='Записан'
+                        )
+                        db.add(new_enrollment)
+                        db.commit()
+                        st.success("Клиент записан на занятие")
+                        st.rerun()
+                except Exception as e:
+                    db.rollback()
+                    st.error(f"Ошибка записи: {e}")
     finally:
         db.close()
 
